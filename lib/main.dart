@@ -18,7 +18,7 @@ import 'widgets/dynamic_island.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) {
-    databaseFactory = databaseFactoryFfiWeb;
+    databaseFactory = databaseFactoryFfiWebNoWebWorker;
   }
   try {
     await DatabaseHelper.instance.database;

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../models/models.dart';
@@ -15,8 +16,9 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_db != null) return _db!;
-    final dbPath = await getDatabasesPath();
-    final fullPath = p.join(dbPath, 'pos_flutter_production.db');
+    final fullPath = kIsWeb
+        ? 'pos_flutter_production.db'
+        : p.join(await getDatabasesPath(), 'pos_flutter_production.db');
     _db = await openDatabase(
       fullPath,
       version: 7,
