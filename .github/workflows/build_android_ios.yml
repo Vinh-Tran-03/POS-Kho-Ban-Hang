@@ -1,0 +1,64 @@
+name: Deploy Web (GitHub Pages) & Build iOS 15+ IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  deploy-web-github-pages:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test
+      - name: Build Flutter Web for GitHub Pages (full domain)
+        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter --version && flutter pub get
+      - run: flutter test
+      - name: Install CocoaPods (iOS 15.0+)
+        working-directory: ios
+        run: pod install --repo-update
+      - name: Build iOS Release (iOS 15.0+, unsigned for Sideloadly / AltStore)
+        run: flutter build ios --release --no-codesign
+      - name: Package POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa
+        run: |
+          rm -rf Payload POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -rq POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa Payload
+          ls -lh POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa
+          path: POS_Flutter_Android_iOS_v5.6.0-unsigned.ipa
+          retention-days: 90

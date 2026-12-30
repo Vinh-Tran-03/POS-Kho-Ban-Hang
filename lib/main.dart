@@ -1,0 +1,294 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
+import 'db/database_helper.dart';
+import 'models/models.dart';
+import 'screens/admin_screen.dart';
+import 'screens/inventory_screen.dart';
+import 'screens/login_screen.dart';
+import 'screens/lookup_screen.dart';
+import 'screens/operations_screen.dart';
+import 'screens/reports_screen.dart';
+import 'services/firebase_realtime_sync.dart';
+import 'services/notification_service.dart';
+import 'widgets/dynamic_island.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    databaseFactory = databaseFactoryFfiWeb;
+  }
+  try {
+    await DatabaseHelper.instance.database;
+  } catch (_) {}
+  try {
+    await NotificationService.instance.init();
+  } catch (_) {}
+  runApp(const PosFlutterApp());
+}
+
+class PosFlutterApp extends StatelessWidget {
+  const PosFlutterApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'POS Kho & Bán Hàng',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0F766E),
+          surface: Colors.white,
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF1F5F9),
+      ),
+      // Responsive scaling for every Android/iOS device (small phones -> 6.67" -> tablets)
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        final w = mq.size.width;
+        final baseScale = w < 350
+            ? 0.86
+            : w < 390
+                ? 0.93
+                : w > 600
+                    ? 1.06
+                    : 1.0;
+        final clamped = mq.textScaler.clamp(
+          minScaleFactor: baseScale * 0.9,
+          maxScaleFactor: baseScale * 1.08,
+        );
+        final density = w < 370 ? VisualDensity.compact : VisualDensity.standard;
+        return MediaQuery(
+          data: mq.copyWith(textScaler: clamped),
+          child: Theme(
+            data: Theme.of(context).copyWith(visualDensity: density),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        );
+      },
+      home: const PosRootShell(),
+    );
+  }
+}
+
+class PosRootShell extends StatefulWidget {
+  const PosRootShell({super.key});
+
+  @override
+  State<PosRootShell> createState() => _PosRootShellState();
+}
+
+class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver {
+  AppUser? _currentUser;
+  int _tabIndex = 0;
+  int _refreshTrigger = 0;
+  int _unreadCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Continuously sync products, warehouse stocks, users & transactions in real-time via SSE + 3s heartbeat
+    FirebaseRealtimeSync.instance.startContinuousSync(() {
+      _refreshAll();
+      NotificationService.instance.pushToIsland(
+        IslandEvent(
+          id: DateTime.now().millisecondsSinceEpoch,
+          title: 'Đã đồng bộ dữ liệu kho từ Firebase',
+          body: 'Tồn kho và sản phẩm vừa được cập nhật theo thời gian thực',
+          type: 'info',
+        ),
+      );
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      FirebaseRealtimeSync.instance.ensureConnectedAndSync(forcePull: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    FirebaseRealtimeSync.instance.stop();
+    super.dispose();
+  }
+
+  Future<void> _refreshAll() async {
+    // Repaint active screen IMMEDIATELY (0ms) so remote Firebase changes appear instantaneously
+    if (mounted) {
+      setState(() => _refreshTrigger++);
+    }
+    final notifs = await DatabaseHelper.instance.getNotifications();
+    final unread = notifs.where((n) => !n.isRead).length;
+    AppUser? active = _currentUser;
+    bool forceLogout = false;
+    if (active != null && active.username.toLowerCase() != 'admin') {
+      final latest = await DatabaseHelper.instance.getUserById(active.id);
+      if (latest == null || latest.isLocked) {
+        forceLogout = true;
+      } else {
+        active = latest;
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      if (forceLogout) {
+        _currentUser = null;
+      } else if (active != null) {
+        _currentUser = active;
+      }
+      _unreadCount = unread;
+    });
+  }
+
+  void _handleLoggedIn(AppUser user) async {
+    setState(() {
+      _currentUser = user;
+      _tabIndex = 0;
+    });
+    await _refreshAll();
+    FirebaseRealtimeSync.instance.pullIfRemoteChanged();
+
+    if (user.isAdmin && _unreadCount > 0) {
+      NotificationService.instance.pushToIsland(
+        IslandEvent(
+          id: DateTime.now().millisecondsSinceEpoch,
+          title: 'Xin chào Quản lý (${user.fullName})',
+          body: 'Có $_unreadCount thông báo nhập/xuất mới từ nhân viên.',
+          type: 'info',
+          actionLabel: 'Xem ngay',
+          targetTab: 'admin',
+          isExternal: true,
+        ),
+      );
+    } else {
+      NotificationService.instance.pushToIsland(
+        IslandEvent(
+          id: DateTime.now().millisecondsSinceEpoch,
+          title: 'Đăng nhập thành công',
+          body: '${user.fullName} (${user.isAdmin ? "Quản lý" : "Nhân viên"})',
+          type: 'import',
+        ),
+      );
+    }
+  }
+
+  void _navigateByKey(String key) {
+    setState(() {
+      switch (key) {
+        case 'ops':
+          _tabIndex = 0;
+          break;
+        case 'lookup':
+          _tabIndex = 1;
+          break;
+        case 'inventory':
+          _tabIndex = 2;
+          break;
+        case 'reports':
+          _tabIndex = 3;
+          break;
+        case 'admin':
+          _tabIndex = 4;
+          break;
+      }
+      _refreshTrigger++;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = _currentUser;
+    if (user == null) {
+      return LoginScreen(onLoggedIn: _handleLoggedIn);
+    }
+
+    final screens = [
+      OperationsScreen(
+        currentUser: user,
+        refreshTrigger: _refreshTrigger,
+        onTransactionCompleted: _refreshAll,
+      ),
+      LookupScreen(refreshTrigger: _refreshTrigger),
+      InventoryScreen(
+        currentUser: user,
+        refreshTrigger: _refreshTrigger,
+        onDataChanged: _refreshAll,
+      ),
+      ReportsScreen(refreshTrigger: _refreshTrigger),
+      AdminScreen(
+        currentUser: user,
+        refreshTrigger: _refreshTrigger,
+        onLogout: () => setState(() => _currentUser = null),
+        onNotificationsRead: _refreshAll,
+        onUserUpdated: (updated) => setState(() => _currentUser = updated),
+      ),
+    ];
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              color: Colors.white,
+              width: double.infinity,
+              child: InteractiveDynamicIsland(
+                unreadCount: user.isAdmin ? _unreadCount : 0,
+                activeUserLabel: '${user.isAdmin ? "Quản lý" : "NV"}: ${user.fullName}',
+                onTapIdle: () => _navigateByKey('admin'),
+                onNavigateTab: _navigateByKey,
+              ),
+            ),
+            Expanded(child: screens[_tabIndex]),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tabIndex,
+        onDestinationSelected: (idx) {
+          setState(() {
+            _tabIndex = idx;
+            _refreshTrigger++;
+          });
+        },
+        destinations: [
+          const NavigationDestination(
+            icon: Icon(Icons.swap_vert_circle_outlined),
+            selectedIcon: Icon(Icons.swap_vert_circle),
+            label: 'Nhập/Xuất',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.qr_code_scanner_outlined),
+            selectedIcon: Icon(Icons.qr_code_scanner),
+            label: 'Tra cứu',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.warehouse_outlined),
+            selectedIcon: Icon(Icons.warehouse),
+            label: 'Kho hàng',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.bar_chart_outlined),
+            selectedIcon: Icon(Icons.bar_chart),
+            label: 'Báo cáo',
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: user.isAdmin && _unreadCount > 0,
+              label: Text('$_unreadCount'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+            selectedIcon: const Icon(Icons.notifications),
+            label: user.isAdmin ? 'Quản trị' : 'Tài khoản',
+          ),
+        ],
+      ),
+    );
+  }
+}

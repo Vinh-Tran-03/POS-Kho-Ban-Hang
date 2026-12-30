@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="POS Kho">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <title>Cài đặt tự động POS Kho &amp; Bán Hàng (iOS 15+)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body {
+      min-height: 100vh;
+      background: linear-gradient(135deg, #0B132B 0%, #0F4C5C 45%, #0F766E 100%);
+      color: #0F172A;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: rgba(255, 255, 255, 0.97);
+      border-radius: 26px;
+      padding: 26px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
+    .header { text-align: center; margin-bottom: 20px; }
+    .badge {
+      display: inline-block;
+      background: #CCFBF1;
+      color: #0F766E;
+      font-weight: 800;
+      font-size: 12px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 21px; font-weight: 900; color: #0F172A; margin-bottom: 6px; }
+    .sub { font-size: 13px; color: #475569; line-height: 1.45; }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 14.5px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      margin-top: 12px;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary { background: linear-gradient(135deg, #0F766E, #0D9488); color: #fff; box-shadow: 0 8px 20px rgba(15, 118, 110, 0.35); }
+    .btn-blue { background: #EFF6FF; color: #1D4ED8; border: 1.5px solid #2563EB; }
+    .btn-dark { background: #0F172A; color: #fff; }
+    .btn-outline { background: #F8FAFC; color: #334155; border: 1.5px solid #CBD5E1; }
+    .box {
+      margin-top: 16px;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 13px 14px;
+      font-size: 12.5px;
+      color: #334155;
+      line-height: 1.55;
+    }
+    .box b { color: #0F172A; }
+    .step { margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header">
+      <div class="badge">iOS 15.0+ • iPhone 6s đến iPhone 16</div>
+      <h1>POS Kho &amp; Bán Hàng v5.5.0</h1>
+      <p class="sub">Quản lý đa kho, quét mã vạch, đăng nhập Face ID / Touch ID &amp; đồng bộ Firebase thời gian thực.</p>
+    </div>
+
+    <!-- Option 1: Zero-expiry iOS Standalone App (PWA) -->
+    <a class="btn btn-primary" href="./index.html">
+      🚀 Mở &amp; Cài ngay (Không hết hạn • Khuyên dùng)
+    </a>
+
+    <!-- Option 2: Direct Apple OTA itms-services:// install (requires signed IPA) -->
+    <a id="otaBtn" class="btn btn-dark" href="#">
+      📲 Cài đặt tự động IPA trực tiếp (OTA iOS)
+    </a>
+
+    <!-- Option 3: 1-tap AltStore / SideStore install -->
+    <a id="altBtn" class="btn btn-blue" href="#">
+      ⚡ Cài tự động qua AltStore / SideStore
+    </a>
+
+    <!-- Option 4: Direct IPA file download -->
+    <a id="dlBtn" class="btn btn-outline" href="https://github.com/Vinh-Tran-03/Build_ios_app/releases/latest/download/POS_Flutter_iOS15_v5.5.0.ipa">
+      ⬇️ Tải trực tiếp file POS_Flutter_iOS15_v5.5.0.ipa
+    </a>
+
+    <div class="box">
+      <b>Hướng dẫn cài 1 chạm không bao giờ hết hạn (Safari iPhone):</b>
+      <div class="step">1. Bấm nút xanh <b>"Mở &amp; Cài ngay"</b> ở trên bằng trình duyệt <b>Safari</b>.</div>
+      <div class="step">2. Bấm biểu tượng <b>Chia sẻ (ô vuông mũi tên lên)</b> ở dưới màn hình.</div>
+      <div class="step">3. Chọn <b>"Thêm vào MH chính" (Add to Home Screen)</b> → Bấm <b>Thêm</b>.</div>
+      <div class="step">4. Mở biểu tượng <b>POS Kho</b> ngoài màn hình chính — hỗ trợ <b>Face ID / Touch ID</b> &amp; chạy toàn màn hình như app gốc!</div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      const originDir = window.location.origin + window.location.pathname.replace(/[^/]*$/, '');
+      const manifestUrl = originDir + 'manifest.plist';
+      const ipaUrl = 'https://github.com/Vinh-Tran-03/Build_ios_app/releases/latest/download/POS_Flutter_iOS15_v5.5.0.ipa';
+      document.getElementById('otaBtn').href =
+        'itms-services://?action=download-manifest&url=' + encodeURIComponent(manifestUrl);
+      document.getElementById('altBtn').href =
+        'altstore://install?url=' + encodeURIComponent(ipaUrl);
+    })();
+  </script>
+</body>
+</html>
