@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <!--
+    If you are serving your web app in a path other than the root, change the
+    href value below to reflect the base path you are serving from.
+
+    The path provided below has to start and end with a slash "/" in order for
+    it to work correctly.
+
+    For more details:
+    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
+
+    This is a placeholder for base href that will be replaced by the value of
+    the `--base-href` argument provided to `flutter build`.
+  -->
+  <base href="/POS-Kho-Ban-Hang/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="A new Flutter project.">
+
+  <!--
+    Uncomment the tag below to lay the app out underneath the parts of the
+    screen that the device obstructs, such as a display cutout, the rounded
+    corners of the screen, or a home indicator.
+
+    Without it, the browser keeps the app clear of them, and `SafeArea` and
+    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
+    screen, and it is up to the app to keep its own content out of the way,
+    which is what `SafeArea` is for.
+  -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="POS Kho">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>POS Kho &amp; Bán Hàng</title>
+  <link rel="manifest" href="manifest.json">
+  <script>
+    // WebAuthn Platform Authenticator (Vân tay / Touch ID / Face ID / Windows Hello) for POS Web
+    (function() {
+      function b64uEncode(buf) {
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+      function b64uDecode(str) {
+        const pad = '='.repeat((4 - (str.length % 4)) % 4);
+        const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+
+      window.posWebAuthnIsAvailable = async function() {
+        try {
+          if (!window.PublicKeyCredential || !navigator.credentials) return false;
+          if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+            return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+          }
+          return true;
+        } catch (e) {
+          return false;
+        }
+      };
+
+      window.posWebAuthnRegister = async function(username) {
+        try {
+          const challenge = new Uint8Array(32);
+          crypto.getRandomValues(challenge);
+          const userId = new TextEncoder().encode('pos_user_' + username + '_' + Date.now());
+          const rpId = window.location.hostname || 'localhost';
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              challenge: challenge,
+              rp: { name: 'POS Kho & Ban Hang', id: rpId },
+              user: { id: userId, name: username, displayName: username },
+              pubKeyCredParams: [
+                { type: 'public-key', alg: -7 },
+                { type: 'public-key', alg: -257 }
+              ],
+              authenticatorSelection: {
+                authenticatorAttachment: 'platform',
+                userVerification: 'required',
+                residentKey: 'preferred'
+              },
+              timeout: 60000,
+              attestation: 'none'
+            }
+          });
+          if (!cred || !cred.rawId) return '';
+          return b64uEncode(cred.rawId);
+        } catch (e) {
+          console.warn('WebAuthn register failed:', e);
+          return '';
+        }
+      };
+
+      window.posWebAuthnVerify = async function(credIdB64) {
+        try {
+          const challenge = new Uint8Array(32);
+          crypto.getRandomValues(challenge);
+          const rpId = window.location.hostname || 'localhost';
+          const allowCredentials = credIdB64
+            ? [{ id: b64uDecode(credIdB64), type: 'public-key', transports: ['internal'] }]
+            : [];
+          const assertion = await navigator.credentials.get({
+            publicKey: {
+              challenge: challenge,
+              rpId: rpId,
+              allowCredentials: allowCredentials,
+              userVerification: 'required',
+              timeout: 60000
+            }
+          });
+          return !!assertion;
+        } catch (e) {
+          console.warn('WebAuthn verify failed:', e);
+          return false;
+        }
+      };
+
+      window.posWebDownloadBytes = function(uint8Array, fileName, mimeType) {
+        try {
+          const blob = new Blob([uint8Array], { type: mimeType || 'application/octet-stream' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName || 'report.xlsx';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 1500);
+          return true;
+        } catch (e) {
+          return false;
+        }
+      };
+
+      // Scan QR / Barcode from an uploaded image file on Web (BarcodeDetector + ZXing fallback)
+      window.posWebScanImageBytes = async function(uint8Array, mimeType) {
+        const blob = new Blob([uint8Array], { type: mimeType || 'image/png' });
+        const url = URL.createObjectURL(blob);
+        try {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = url;
+          });
+          // 1. Try native browser BarcodeDetector API first (Chrome / Edge / Android Chrome)
+          if ('BarcodeDetector' in window) {
+            try {
+              const detector = new window.BarcodeDetector();
+              const barcodes = await detector.detect(img);
+              if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+                return barcodes[0].rawValue;
+              }
+            } catch (_) {}
+          }
+          // 2. Fallback to ZXing UMD library (Safari / iOS / Firefox)
+          if (!window.ZXing) {
+            await new Promise((resolve, reject) => {
+              const s = document.createElement('script');
+              s.src = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';
+              s.onload = resolve;
+              s.onerror = reject;
+              document.head.appendChild(s);
+            });
+          }
+          if (window.ZXing && window.ZXing.BrowserMultiFormatReader) {
+            const reader = new window.ZXing.BrowserMultiFormatReader();
+            const result = await reader.decodeFromImageElement(img);
+            if (result && result.getText) return result.getText();
+          }
+          return '';
+        } catch (e) {
+          console.warn('Web image scan failed:', e);
+          return '';
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      };
+    })();
+  </script>
+</head>
+<body>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>
