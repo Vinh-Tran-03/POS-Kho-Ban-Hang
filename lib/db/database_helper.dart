@@ -135,7 +135,7 @@ class DatabaseHelper {
     ''');
 
     await db.execute(
-      'CREATE UNIQUE INDEX idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ""',
+      "CREATE UNIQUE INDEX idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ''",
     );
 
     await db.execute('''
@@ -405,8 +405,8 @@ class DatabaseHelper {
       'products',
       columns: ['id'],
       where: excludeProductId != null
-          ? 'LOWER(TRIM(COALESCE(sku, ""))) = LOWER(?) AND id != ?'
-          : 'LOWER(TRIM(COALESCE(sku, ""))) = LOWER(?)',
+          ? "LOWER(TRIM(COALESCE(sku, ''))) = LOWER(?) AND id != ?"
+          : "LOWER(TRIM(COALESCE(sku, ''))) = LOWER(?)",
       whereArgs: excludeProductId != null ? [s, excludeProductId] : [s],
       limit: 1,
     );
