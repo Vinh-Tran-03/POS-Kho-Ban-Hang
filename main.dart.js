@@ -120470,7 +120470,7 @@ return A.c(a.fQ("      CREATE TABLE warehouses (\n        id INTEGER PRIMARY KEY
 case 3:s=4
 return A.c(a.fQ("      CREATE TABLE products (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        barcode TEXT,\n        sku TEXT,\n        name TEXT NOT NULL,\n        category TEXT,\n        unit TEXT,\n        cost_price REAL NOT NULL DEFAULT 0,\n        sell_price REAL NOT NULL DEFAULT 0,\n        discount_percent REAL NOT NULL DEFAULT 0,\n        is_liquor INTEGER NOT NULL DEFAULT 0,\n        created_at TEXT NOT NULL,\n        updated_at TEXT NOT NULL\n      )\n    "),$async$jK)
 case 4:s=5
-return A.c(a.fQ('CREATE UNIQUE INDEX idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ""'),$async$jK)
+return A.c(a.fQ("CREATE UNIQUE INDEX idx_products_sku ON products(sku) WHERE sku IS NOT NULL AND sku != ''"),$async$jK)
 case 5:s=6
 return A.c(a.fQ("      CREATE TABLE warehouse_stocks (\n        id INTEGER PRIMARY KEY AUTOINCREMENT,\n        warehouse_id INTEGER NOT NULL,\n        product_id INTEGER NOT NULL,\n        quantity INTEGER NOT NULL DEFAULT 0,\n        import_date TEXT,\n        mfg_date TEXT,\n        exp_date TEXT,\n        updated_at TEXT NOT NULL,\n        UNIQUE(warehouse_id, product_id)\n      )\n    "),$async$jK)
 case 6:s=7
@@ -120652,7 +120652,7 @@ case 3:o=c
 n=A.b(["id"],t.s)
 l=J
 s=4
-return A.c(o.yJ(0,"products",n,1,'LOWER(TRIM(COALESCE(sku, ""))) = LOWER(?)',[m]),$async$yg)
+return A.c(o.yJ(0,"products",n,1,"LOWER(TRIM(COALESCE(sku, ''))) = LOWER(?)",[m]),$async$yg)
 case 4:q=l.e9(c)
 s=1
 break
