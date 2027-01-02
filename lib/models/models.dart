@@ -388,3 +388,55 @@ class ParsedReceiptQr {
     required this.items,
   });
 }
+
+class ChatMessage {
+  static const String groupRoomId = 'group_all';
+
+  final int id;
+  final String roomId; // 'group_all' or 'dm:<userA>__<userB>'
+  final String senderUsername;
+  final String senderName;
+  final String senderRole;
+  final String recipientUsername; // '' for group, target username for DM
+  final String messageType; // 'text' | 'update_request'
+  final String content;
+  final String createdAt;
+  final bool isRead;
+
+  const ChatMessage({
+    required this.id,
+    required this.roomId,
+    required this.senderUsername,
+    required this.senderName,
+    required this.senderRole,
+    required this.recipientUsername,
+    required this.messageType,
+    required this.content,
+    required this.createdAt,
+    required this.isRead,
+  });
+
+  bool get isGroup => roomId == groupRoomId;
+  bool get isUpdateRequest => messageType == 'update_request';
+
+  /// Deterministic private room ID shared by two users regardless of who starts the chat.
+  static String dmRoomId(String userA, String userB) {
+    final a = userA.trim().toLowerCase();
+    final b = userB.trim().toLowerCase();
+    final pair = [a, b]..sort();
+    return 'dm:${pair[0]}__${pair[1]}';
+  }
+
+  factory ChatMessage.fromMap(Map<String, dynamic> map) => ChatMessage(
+        id: (map['id'] as num?)?.toInt() ?? 0,
+        roomId: (map['room_id'] ?? groupRoomId).toString(),
+        senderUsername: (map['sender_username'] ?? '').toString(),
+        senderName: (map['sender_name'] ?? '').toString(),
+        senderRole: (map['sender_role'] ?? 'staff').toString(),
+        recipientUsername: (map['recipient_username'] ?? '').toString(),
+        messageType: (map['message_type'] ?? 'text').toString(),
+        content: (map['content'] ?? '').toString(),
+        createdAt: (map['created_at'] ?? '').toString(),
+        isRead: ((map['is_read'] as num?)?.toInt() ?? 0) == 1,
+      );
+}

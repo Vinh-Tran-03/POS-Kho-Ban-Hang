@@ -373,4 +373,24 @@ Ngày lập: 15/12/2026 09:45
     expect(enriched[1].barcode, '8939999999999');
     expect(enriched[1].unit, 'THUNG 24');
   });
+
+  test('ChatMessage generates symmetric 1-on-1 DM room IDs and parses group/request messages', () {
+    expect(ChatMessage.dmRoomId('Admin', 'nv01'), ChatMessage.dmRoomId('nv01', 'admin'));
+    expect(ChatMessage.dmRoomId('nv02', 'nv01'), 'dm:nv01__nv02');
+    final msg = ChatMessage.fromMap({
+      'id': 1,
+      'room_id': ChatMessage.groupRoomId,
+      'sender_username': 'nv01',
+      'sender_name': 'Nhân viên 1',
+      'sender_role': 'staff',
+      'recipient_username': '',
+      'message_type': 'update_request',
+      'content': 'Nhờ Quản lý cập nhật giá sản phẩm Sting',
+      'created_at': '2027-01-02 15:30',
+      'is_read': 0,
+    });
+    expect(msg.isGroup, true);
+    expect(msg.isUpdateRequest, true);
+    expect(msg.isRead, false);
+  });
 }

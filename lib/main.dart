@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 import 'db/database_helper.dart';
 import 'models/models.dart';
 import 'screens/admin_screen.dart';
+import 'screens/chat_screen.dart';
 import 'screens/inventory_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/lookup_screen.dart';
@@ -86,19 +87,21 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
   int _tabIndex = 0;
   int _refreshTrigger = 0;
   int _unreadCount = 0;
+  int _unreadChatCount = 0;
+  final ValueNotifier<int> _refreshNotifier = ValueNotifier<int>(0);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Continuously sync products, warehouse stocks, users & transactions in real-time via SSE + 3s heartbeat
+    // Continuously sync products, warehouse stocks, users, chat & transactions in real-time via SSE + 3s heartbeat
     FirebaseRealtimeSync.instance.startContinuousSync(() {
       _refreshAll();
       NotificationService.instance.pushToIsland(
         IslandEvent(
           id: DateTime.now().millisecondsSinceEpoch,
-          title: 'Đã đồng bộ dữ liệu kho từ Firebase',
-          body: 'Tồn kho và sản phẩm vừa được cập nhật theo thời gian thực',
+          title: 'Đã đồng bộ dữ liệu từ Firebase',
+          body: 'Kho hàng, tồn kho & tin nhắn vừa được cập nhật theo thời gian thực',
           type: 'info',
         ),
       );
@@ -116,13 +119,15 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     FirebaseRealtimeSync.instance.stop();
+    _refreshNotifier.dispose();
     super.dispose();
   }
 
   Future<void> _refreshAll() async {
-    // Repaint active screen IMMEDIATELY (0ms) so remote Firebase changes appear instantaneously
+    // Repaint active screen & open Chat screen IMMEDIATELY (0ms) so remote Firebase changes appear instantaneously
     if (mounted) {
       setState(() => _refreshTrigger++);
+      _refreshNotifier.value = _refreshTrigger;
     }
     final notifs = await DatabaseHelper.instance.getNotifications();
     final unread = notifs.where((n) => !n.isRead).length;
@@ -136,6 +141,9 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
         active = latest;
       }
     }
+    final chatUnread = active != null
+        ? await DatabaseHelper.instance.getUnreadChatCount(active.username)
+        : 0;
     if (!mounted) return;
     setState(() {
       if (forceLogout) {
@@ -144,7 +152,22 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
         _currentUser = active;
       }
       _unreadCount = unread;
+      _unreadChatCount = chatUnread;
     });
+  }
+
+  void _openChatScreen() {
+    final user = _currentUser;
+    if (user == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          currentUser: user,
+          refreshListenable: _refreshNotifier,
+          onMessagesChanged: _refreshAll,
+        ),
+      ),
+    );
   }
 
   void _handleLoggedIn(AppUser user) async {
@@ -180,6 +203,10 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
   }
 
   void _navigateByKey(String key) {
+    if (key == 'chat') {
+      _openChatScreen();
+      return;
+    }
     setState(() {
       switch (key) {
         case 'ops':
@@ -238,11 +265,67 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
             Container(
               color: Colors.white,
               width: double.infinity,
-              child: InteractiveDynamicIsland(
-                unreadCount: user.isAdmin ? _unreadCount : 0,
-                activeUserLabel: '${user.isAdmin ? "Quản lý" : "NV"}: ${user.fullName}',
-                onTapIdle: () => _navigateByKey('admin'),
-                onNavigateTab: _navigateByKey,
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InteractiveDynamicIsland(
+                      unreadCount: user.isAdmin ? _unreadCount : 0,
+                      activeUserLabel: '${user.isAdmin ? "Quản lý" : "NV"}: ${user.fullName}',
+                      onTapIdle: () => _navigateByKey('admin'),
+                      onNavigateTab: _navigateByKey,
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Trò chuyện chung & Nhắn tin riêng',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: _openChatScreen,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _unreadChatCount > 0
+                              ? const Color(0xFFFEF2F2)
+                              : const Color(0xFFF0FDFA),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: _unreadChatCount > 0
+                                ? const Color(0xFFEF4444)
+                                : const Color(0xFF0F766E),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Badge(
+                              isLabelVisible: _unreadChatCount > 0,
+                              label: Text('$_unreadChatCount'),
+                              child: Icon(
+                                Icons.chat_bubble_rounded,
+                                size: 17,
+                                color: _unreadChatCount > 0
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFF0F766E),
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Chat',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _unreadChatCount > 0
+                                    ? const Color(0xFFDC2626)
+                                    : const Color(0xFF0F766E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             Expanded(child: screens[_tabIndex]),

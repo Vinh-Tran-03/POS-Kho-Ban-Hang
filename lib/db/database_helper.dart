@@ -21,7 +21,7 @@ class DatabaseHelper {
         : p.join(await getDatabasesPath(), 'pos_flutter_production.db');
     _db = await openDatabase(
       fullPath,
-      version: 7,
+      version: 8,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -90,6 +90,25 @@ class DatabaseHelper {
         if (cnt > 5000) {
           await db.delete('master_catalog_custom');
         }
+      } catch (_) {}
+    }
+    if (oldVersion < 8) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS chat_messages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          room_id TEXT NOT NULL,
+          sender_username TEXT NOT NULL,
+          sender_name TEXT NOT NULL,
+          sender_role TEXT NOT NULL DEFAULT 'staff',
+          recipient_username TEXT NOT NULL DEFAULT '',
+          message_type TEXT NOT NULL DEFAULT 'text',
+          content TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0
+        )
+      ''');
+      try {
+        await db.execute('CREATE INDEX IF NOT EXISTS idx_chat_room ON chat_messages(room_id)');
       } catch (_) {}
     }
   }
@@ -221,6 +240,22 @@ class DatabaseHelper {
         updated_at TEXT NOT NULL
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        room_id TEXT NOT NULL,
+        sender_username TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        sender_role TEXT NOT NULL DEFAULT 'staff',
+        recipient_username TEXT NOT NULL DEFAULT '',
+        message_type TEXT NOT NULL DEFAULT 'text',
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        is_read INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    await db.execute('CREATE INDEX idx_chat_room ON chat_messages(room_id)');
 
     await _seedInitialData(db);
   }
@@ -1509,6 +1544,7 @@ class DatabaseHelper {
       db.query('stock_transaction_items'),
       db.query('users'),
       db.query('activity_notifications', orderBy: 'id DESC', limit: 60),
+      db.query('chat_messages', orderBy: 'id DESC', limit: 200),
     ]);
     return {
       'hasFullSchema': true,
@@ -1519,12 +1555,13 @@ class DatabaseHelper {
       'stock_transaction_items': res[4],
       'users': res[5],
       'activity_notifications': res[6],
+      'chat_messages': res[7],
     };
   }
 
-  /// Stock-only migration snapshot when Admin switches to a new Firebase database:
-  /// Migrates ONLY `users`, `warehouses`, `warehouse_stocks` with `quantity > 0`,
-  /// and `products` that still have stock (`quantity > 0` in at least one warehouse).
+  /// Full migration snapshot when Admin switches to a new Firebase database:
+  /// Migrates ALL users, warehouses, products, stocks, transactions, and chat messages,
+  /// while clearing ONLY activity_notifications.
   Future<Map<String, dynamic>> exportMigrationSnapshot() async {
     final db = await database;
     final users = await db.query('users');
@@ -1533,6 +1570,7 @@ class DatabaseHelper {
     final allStocks = await db.query('warehouse_stocks');
     final allTransactions = await db.query('stock_transactions');
     final allTransactionItems = await db.query('stock_transaction_items');
+    final allChats = await db.query('chat_messages', orderBy: 'id DESC', limit: 200);
     return {
       'hasFullSchema': true,
       'warehouses': warehouses,
@@ -1541,6 +1579,7 @@ class DatabaseHelper {
       'stock_transactions': allTransactions,
       'stock_transaction_items': allTransactionItems,
       'users': users,
+      'chat_messages': allChats,
       'activity_notifications': const <Map<String, dynamic>>[],
     };
   }
@@ -1843,6 +1882,7 @@ class DatabaseHelper {
         'stock_transactions',
         'stock_transaction_items',
         'activity_notifications',
+        'chat_messages',
       ]) {
         if (!snap.containsKey(table) && !isFullSnapshot) continue;
         final rows = snap.containsKey(table) ? _extractTableRows(snap[table]) : <Map<String, dynamic>>[];
@@ -2413,5 +2453,135 @@ class DatabaseHelper {
       // Push complete snapshot to Firebase immediately in background (non-blocking for UI!)
       unawaited(FirebaseRealtimeSync.instance.pushNow(force: true));
     }
+  }
+
+  // ===========================================================================
+  // GROUP CHAT, UPDATE REQUESTS & 1-ON-1 PRIVATE MESSAGING (v5.8.0)
+  // ===========================================================================
+
+  Future<void> sendChatMessage({
+    required String roomId,
+    required AppUser sender,
+    String recipientUsername = '',
+    String messageType = 'text',
+    required String content,
+  }) async {
+    final trimmed = content.trim();
+    if (trimmed.isEmpty) return;
+    final db = await database;
+    final nowStr = toIsoDateTime();
+    FirebaseRealtimeSync.instance.beginLocalWrite();
+    try {
+      final insertedId = await db.insert('chat_messages', {
+        'room_id': roomId,
+        'sender_username': sender.username,
+        'sender_name': sender.fullName,
+        'sender_role': sender.role,
+        'recipient_username': recipientUsername.trim(),
+        'message_type': messageType,
+        'content': trimmed,
+        'created_at': nowStr,
+        'is_read': 0,
+      });
+
+      // Mark own message as already seen for this user
+      await db.rawInsert(
+        'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+        ['chat_seen_${roomId}_${sender.username.toLowerCase()}', '$insertedId'],
+      );
+
+      // If this is an "Yêu cầu cập nhật" in group chat, also create an Admin notification!
+      if (messageType == 'update_request') {
+        await db.insert('activity_notifications', {
+          'title': '📢 Yêu cầu cập nhật từ ${sender.fullName}',
+          'body': trimmed,
+          'type': 'system',
+          'warehouse_name': 'Trò chuyện chung',
+          'actor_name': sender.fullName,
+          'actor_role': sender.role,
+          'is_read': 0,
+          'created_at': nowStr,
+        });
+      }
+    } finally {
+      FirebaseRealtimeSync.instance.endLocalWrite();
+      unawaited(FirebaseRealtimeSync.instance.pushNow(force: true));
+    }
+  }
+
+  Future<List<ChatMessage>> getChatMessages(String roomId, {int limit = 200}) async {
+    final db = await database;
+    final rows = await db.query(
+      'chat_messages',
+      where: 'room_id = ?',
+      whereArgs: [roomId],
+      orderBy: 'id ASC',
+      limit: limit,
+    );
+    return rows.map(ChatMessage.fromMap).toList();
+  }
+
+  Future<ChatMessage?> getLatestMessageForRoom(String roomId) async {
+    final db = await database;
+    final rows = await db.query(
+      'chat_messages',
+      where: 'room_id = ?',
+      whereArgs: [roomId],
+      orderBy: 'id DESC',
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ChatMessage.fromMap(rows.first);
+  }
+
+  Future<int> _getLastSeenChatId(Database db, String roomId, String username) async {
+    final key = 'chat_seen_${roomId}_${username.toLowerCase()}';
+    final rows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    return int.tryParse((rows.first['value'] ?? '0').toString()) ?? 0;
+  }
+
+  Future<void> markChatRoomRead(String roomId, String currentUsername) async {
+    final db = await database;
+    final maxRow = await db.rawQuery(
+      'SELECT COALESCE(MAX(id), 0) AS max_id FROM chat_messages WHERE room_id = ?',
+      [roomId],
+    );
+    final maxId = (maxRow.first['max_id'] as num?)?.toInt() ?? 0;
+    await db.rawInsert(
+      'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+      ['chat_seen_${roomId}_${currentUsername.toLowerCase()}', '$maxId'],
+    );
+  }
+
+  Future<int> getUnreadCountForRoom(String roomId, String currentUsername) async {
+    final db = await database;
+    final lastSeenId = await _getLastSeenChatId(db, roomId, currentUsername);
+    final res = await db.rawQuery(
+      "SELECT COUNT(*) AS cnt FROM chat_messages WHERE room_id = ? AND id > ? AND LOWER(sender_username) != LOWER(?)",
+      [roomId, lastSeenId, currentUsername],
+    );
+    return (res.first['cnt'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<int> getUnreadChatCount(String currentUsername) async {
+    final db = await database;
+    int total = await getUnreadCountForRoom(ChatMessage.groupRoomId, currentUsername);
+    final dmRooms = await db.rawQuery(
+      "SELECT DISTINCT room_id FROM chat_messages WHERE room_id LIKE 'dm:%' AND (LOWER(recipient_username) = LOWER(?) OR LOWER(sender_username) = LOWER(?))",
+      [currentUsername, currentUsername],
+    );
+    for (final r in dmRooms) {
+      final rid = (r['room_id'] ?? '').toString();
+      if (rid.isNotEmpty) {
+        total += await getUnreadCountForRoom(rid, currentUsername);
+      }
+    }
+    return total;
   }
 }
