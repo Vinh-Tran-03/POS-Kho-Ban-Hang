@@ -192,6 +192,35 @@
           URL.revokeObjectURL(url);
         }
       };
+
+      // Force-clear stale Service Worker & CacheStorage and reload newest Web version immediately
+      window.posWebForceUpdate = async function() {
+        try {
+          if ('serviceWorker' in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            for (const reg of regs) {
+              try { await reg.unregister(); } catch (_) {}
+            }
+          }
+          if ('caches' in window) {
+            const keys = await caches.keys();
+            for (const k of keys) {
+              try { await caches.delete(k); } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        window.location.reload();
+        return true;
+      };
+
+      window.posWebOpenUrl = function(url) {
+        try {
+          window.open(url, '_blank');
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
     })();
   </script>
 </head>
