@@ -1,3 +1,9 @@
+// =============================================================================
+// TỆP KHỞI CHẠY CHÍNH (lib/main.dart) — POS KHO & BÁN HÀNG v5.8.0
+// - Khởi tạo SQLite (Android/iOS dùng sqflite gốc; Web dùng sqlite3.wasm không SharedWorker)
+// - Cấu hình giao diện, màu sắc chủ đạo (0xFF0F766E) & tự co giãn theo màn hình
+// - Quản lý thanh Dynamic Island, nút Chat thời gian thực & 5 tab điều hướng chính
+// =============================================================================
 import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -18,6 +24,7 @@ import 'widgets/dynamic_island.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Trên bản Web: dùng NoWebWorker để chạy ổn định trên cả Chrome Android & Safari iOS
   if (kIsWeb) {
     databaseFactory = databaseFactoryFfiWebNoWebWorker;
   }

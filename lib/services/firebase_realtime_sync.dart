@@ -1,3 +1,9 @@
+// =============================================================================
+// ĐỒNG BỘ FIREBASE THỜI GIAN THỰC (lib/services/firebase_realtime_sync.dart)
+// - Hỗ trợ cả Firebase Realtime Database (RTDB) và Cloud Firestore.
+// - Đồng bộ 3 lớp chuỗi kết nối: Cloud Config Registry SSE (~200ms) + Redirect DB cũ + WiFi LAN.
+// - Đồng bộ riêng file danh mục siêu nhẹ `.tsv.gz` (/pos_catalog_files/<storeId>) không làm nặng DB chính.
+// =============================================================================
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;

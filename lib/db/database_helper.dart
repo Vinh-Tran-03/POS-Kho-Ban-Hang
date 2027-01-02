@@ -1,3 +1,10 @@
+// =============================================================================
+// CƠ SỞ DỮ LIỆU SQLITE CỤC BỘ (lib/db/database_helper.dart) — Schema v8 (10 bảng)
+// - Quản lý: Tài khoản (users), Kho (warehouses), Sản phẩm đa barcode (products),
+//   Tồn kho theo từng kho/lô (warehouse_stocks), Phiếu Nhập/Xuất/Chuyển kho,
+//   Thông báo theo ngày (activity_notifications), Cấu hình (app_settings) & Tin nhắn (chat_messages).
+// - Lưu ý quan trọng: luôn dùng nháy đơn '' cho chuỗi rỗng trong SQL để chạy tốt trên Web WASM.
+// =============================================================================
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;

@@ -1,3 +1,9 @@
+// =============================================================================
+// MÔ HÌNH DỮ LIỆU CHUNG (lib/models/models.dart)
+// Chứa toàn bộ cấu trúc: Tài khoản (AppUser), Kho (Warehouse), Sản phẩm (Product),
+// Tồn kho (WarehouseStockEntry), Phiếu Nhập/Xuất/Chuyển kho (StockTransaction),
+// Thông báo (ActivityNotificationItem), Hóa đơn QR (ParsedReceiptQr) & Tin nhắn (ChatMessage).
+// =============================================================================
 class AppUser {
   final int id;
   final String username;
