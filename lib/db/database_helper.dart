@@ -1529,25 +1529,17 @@ class DatabaseHelper {
     final db = await database;
     final users = await db.query('users');
     final warehouses = await db.query('warehouses');
-    final positiveStocks = await db.query(
-      'warehouse_stocks',
-      where: 'quantity > 0',
-    );
-    final stockedProductIds = positiveStocks
-        .map((s) => (s['product_id'] as num?)?.toInt())
-        .whereType<int>()
-        .toSet();
     final allProducts = await db.query('products');
-    final stockedProducts = allProducts
-        .where((p) => stockedProductIds.contains((p['id'] as num?)?.toInt()))
-        .toList();
+    final allStocks = await db.query('warehouse_stocks');
+    final allTransactions = await db.query('stock_transactions');
+    final allTransactionItems = await db.query('stock_transaction_items');
     return {
       'hasFullSchema': true,
       'warehouses': warehouses,
-      'products': stockedProducts,
-      'warehouse_stocks': positiveStocks,
-      'stock_transactions': const <Map<String, dynamic>>[],
-      'stock_transaction_items': const <Map<String, dynamic>>[],
+      'products': allProducts,
+      'warehouse_stocks': allStocks,
+      'stock_transactions': allTransactions,
+      'stock_transaction_items': allTransactionItems,
       'users': users,
       'activity_notifications': const <Map<String, dynamic>>[],
     };

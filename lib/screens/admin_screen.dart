@@ -352,6 +352,7 @@ class _AdminScreenState extends State<AdminScreen> {
   Future<void> _saveFirebaseSettings({
     required bool enabled,
     bool isToggleOnly = false,
+    String mode = 'save', // 'save' | 'sync' | 'migrate'
   }) async {
     final oldCfg = _fbConfig;
     final rawUrl = _fbUrlCtrl.text.trim().replaceAll(RegExp(r'/+$'), '');
@@ -415,93 +416,125 @@ class _AdminScreenState extends State<AdminScreen> {
       return;
     }
 
-    final isDbChanged = oldCfg != null &&
-        oldCfg.isConfigured &&
-        (oldCfg.databaseUrl.trim().replaceAll(RegExp(r'/+$'), '') != resolvedUrl ||
-            oldCfg.storeId.trim() != next.storeId.trim() ||
-            oldCfg.projectId.trim() != next.projectId.trim() ||
-            oldCfg.preferFirestore != next.preferFirestore);
-
-    if (enabled && next.isConfigured) {
-      setState(() => _syncingNow = true);
-      if (isDbChanged) {
-        // v5.1.0: Stock-Only Migration + Cloud Redirect (RTDB & Firestore) + WiFi LAN Auto-Broadcast
-        final res = await FirebaseRealtimeSync.instance.migrateToNewDatabase(
-          oldConfig: oldCfg,
-          newConfig: next,
-          switchedBy: widget.currentUser.fullName,
-        );
-        if (mounted) {
-          setState(() {
-            _fbConfig = next;
-            _syncingNow = false;
-          });
-          await _loadData();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: res.pushedNewDb ? const Color(0xFF0F766E) : Colors.orange.shade800,
-              duration: const Duration(seconds: 6),
-              content: Text(
-                res.pushedNewDb
-                    ? 'Đã chuyển sang DB mới (${next.storeId} • ${next.useFirestorePrimary ? "Firestore" : "RTDB"})! '
-                        'Mang theo ${res.migratedUsers} TK & ${res.migratedProducts} mã còn tồn (>0) và đã phát tín hiệu tự động cho mọi máy con!'
-                    : 'Không kết nối được Database mới (${FirebaseRealtimeSync.instance.statusText.value}). Kiểm tra lại file .JSON & Rules Firebase.',
-              ),
-            ),
-          );
-        }
-      } else {
-        await DatabaseHelper.instance.saveFirebaseConfig(next);
-        setState(() => _fbConfig = next);
-        FirebaseRealtimeSync.instance.invalidateConfigCache();
-        final pulled = await FirebaseRealtimeSync.instance.pullIfRemoteChanged(force: true);
-        final pushed = pulled ? true : await FirebaseRealtimeSync.instance.pushNow(force: true);
-        final ok = pulled || pushed;
-        if (ok) {
-          // Layer 1: Publish active `.json` connection to Global Cloud Config Registry (all devices on ANY WiFi/4G!)
-          final regOk = await FirebaseRealtimeSync.instance.publishToCloudConfigRegistry(
-            next,
-            updatedBy: widget.currentUser.fullName,
-          );
-          unawaited(FirebaseRealtimeSync.instance.ensureConnectedAndSync(forcePull: false));
-          unawaited(FirebaseRealtimeSync.instance.pullMasterCatalogCustom());
-          // Layer 3: Also broadcast on local WiFi LAN
-          await LanConfigSync.instance.broadcastConfig(next);
-          if (mounted) {
-            setState(() => _syncingNow = false);
-            await _loadData();
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                backgroundColor: const Color(0xFF0F766E),
-                duration: const Duration(seconds: 5),
-                content: Text(
-                  'Đã kết nối & đồng bộ ${next.useFirestorePrimary ? "Firestore" : "Firebase RTDB"} (${next.storeId})! '
-                  '${regOk ? "Đã phát lệnh tự cập nhật chuỗi kết nối tới TOÀN BỘ các máy khác (mọi WiFi/4G)!" : "Đã phát qua WiFi nội bộ."}',
-                ),
-              ),
-            );
-          }
-          return;
-        }
-        if (mounted) {
-          setState(() => _syncingNow = false);
-          await _loadData();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: Colors.orange.shade800,
-              content: Text(
-                'Không kết nối được (${FirebaseRealtimeSync.instance.statusText.value}). Kiểm tra lại file .JSON & Rules Firebase.',
-              ),
-            ),
-          );
-        }
-      }
-    } else {
+    if (!enabled || !next.isConfigured) {
       await DatabaseHelper.instance.saveFirebaseConfig(next);
       setState(() => _fbConfig = next);
       await FirebaseRealtimeSync.instance.broadcastSyncControl(
         syncEnabled: false,
         updatedBy: widget.currentUser.fullName,
+      );
+      return;
+    }
+
+    // MODE 3: CHUYỂN DB (chuyển toàn bộ tài khoản, kho, hàng hóa, tồn kho, phiếu & DS Barcode sang DB mới; chỉ xóa thông báo)
+    if (mode == 'migrate') {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (dCtx) => AlertDialog(
+          title: const Text('Chuyển sang Database mới?'),
+          content: Text(
+            'Hệ thống sẽ chuyển TOÀN BỘ dữ liệu hiện tại sang Database mới (${next.storeId} • ${next.useFirestorePrimary ? "Firestore" : "RTDB"}):\n\n'
+            '✅ Giữ toàn bộ tài khoản User đã tạo\n'
+            '✅ Giữ toàn bộ Kho hàng, Hàng hóa, Tồn kho, Phiếu nhập/xuất/chuyển kho & File DS Barcode\n'
+            '🗑️ Chỉ xóa toàn bộ lịch sử Thông báo cũ\n'
+            '📡 Tự động gửi tín hiệu chuyển đổi sang DB mới cho toàn bộ các máy khác.\n\n'
+            'Bạn có chắc chắn muốn thực hiện không?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Hủy'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Xác nhận Chuyển DB'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) return;
+
+      setState(() => _syncingNow = true);
+      final res = await FirebaseRealtimeSync.instance.migrateToNewDatabase(
+        oldConfig: oldCfg,
+        newConfig: next,
+        switchedBy: widget.currentUser.fullName,
+      );
+      if (mounted) {
+        setState(() {
+          _fbConfig = next;
+          _syncingNow = false;
+        });
+        await _loadData();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: res.pushedNewDb ? const Color(0xFF0F766E) : Colors.orange.shade800,
+            duration: const Duration(seconds: 6),
+            content: Text(
+              res.pushedNewDb
+                  ? 'Đã chuyển sang DB mới (${next.storeId})! Mang theo ${res.migratedUsers} tài khoản, ${res.migratedProducts} sản phẩm & toàn bộ dữ liệu (chỉ xóa thông báo) và phát đồng bộ tới mọi máy khác!'
+                  : 'Không kết nối được Database mới (${FirebaseRealtimeSync.instance.statusText.value}). Kiểm tra lại file .JSON & Rules Firebase.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    // MODE 2: ĐỒNG BỘ (kéo & đồng bộ toàn bộ dữ liệu có sẵn trong Database về hệ thống)
+    if (mode == 'sync') {
+      setState(() => _syncingNow = true);
+      await DatabaseHelper.instance.saveFirebaseConfig(next);
+      setState(() => _fbConfig = next);
+      FirebaseRealtimeSync.instance.invalidateConfigCache();
+      final pulled = await FirebaseRealtimeSync.instance.pullIfRemoteChanged(force: true);
+      await FirebaseRealtimeSync.instance.pullMasterCatalogCustom(force: true);
+      unawaited(FirebaseRealtimeSync.instance.ensureConnectedAndSync(forcePull: false));
+      if (mounted) {
+        setState(() => _syncingNow = false);
+        await _loadData();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: pulled ? const Color(0xFF0F766E) : Colors.blueGrey.shade700,
+            duration: const Duration(seconds: 5),
+            content: Text(
+              pulled
+                  ? 'Đã đồng bộ toàn bộ dữ liệu (tài khoản, kho, hàng hóa, phiếu & DS Barcode) từ Database (${next.storeId}) về hệ thống!'
+                  : 'Đã kết nối Database (${next.storeId}) — dữ liệu trên máy hiện đã khớp mới nhất hoặc Database đang trống.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    // MODE 1: LƯU (lưu cấu hình kết nối & phát chuỗi kết nối tới mọi máy khác mà không ghi đè dữ liệu)
+    setState(() => _syncingNow = true);
+    await DatabaseHelper.instance.saveFirebaseConfig(next);
+    setState(() => _fbConfig = next);
+    FirebaseRealtimeSync.instance.invalidateConfigCache();
+    final regOk = await FirebaseRealtimeSync.instance.publishToCloudConfigRegistry(
+      next,
+      updatedBy: widget.currentUser.fullName,
+    );
+    await LanConfigSync.instance.broadcastConfig(next);
+    unawaited(FirebaseRealtimeSync.instance.ensureConnectedAndSync(forcePull: true));
+    if (mounted) {
+      setState(() => _syncingNow = false);
+      await _loadData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2563EB),
+          duration: const Duration(seconds: 5),
+          content: Text(
+            'Đã lưu cấu hình ${next.useFirestorePrimary ? "Firestore" : "Firebase RTDB"} (${next.storeId})! '
+            '${regOk ? "Đã phát chuỗi kết nối tới toàn bộ máy khác." : "Đã lưu cục bộ & phát WiFi nội bộ."}',
+          ),
+        ),
       );
     }
   }
@@ -971,8 +1004,10 @@ class _AdminScreenState extends State<AdminScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text(
-                    'Khi Quản lý chọn file .JSON và bấm "Lưu & Đồng bộ", các máy khác sẽ tự động nhận dạng (qua WiFi & Firebase) và đồng bộ theo trên mọi mạng WiFi/4G!',
-                    style: TextStyle(fontSize: 11.5, color: Color(0xFF334155)),
+                    '• Lưu: lưu cấu hình kết nối & gửi chuỗi kết nối tới máy khác.\n'
+                    '• Đồng bộ: kéo & đồng bộ toàn bộ dữ liệu đang có trong Database về máy.\n'
+                    '• Chuyển DB: chuyển toàn bộ tài khoản, hàng hóa & dữ liệu sang DB mới (chỉ xóa thông báo).',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF334155), height: 1.35),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -1029,31 +1064,62 @@ class _AdminScreenState extends State<AdminScreen> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Đồng bộ gần nhất: ${(_fbConfig?.lastSyncedAt.isNotEmpty == true) ? _fbConfig!.lastSyncedAt : "Chưa đồng bộ"}',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                  ),
                   const SizedBox(height: 8),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Expanded(
-                        child: Text(
-                          'Đồng bộ gần nhất: ${(_fbConfig?.lastSyncedAt.isNotEmpty == true) ? _fbConfig!.lastSyncedAt : "Chưa đồng bộ"}',
-                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
+                        child: ElevatedButton.icon(
+                          onPressed: _syncingNow
+                              ? null
+                              : () => _saveFirebaseSettings(enabled: true, mode: 'save'),
+                          icon: _syncingNow
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                )
+                              : const Icon(Icons.save_rounded, size: 15),
+                          label: const Text('Lưu', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2563EB),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                          ),
                         ),
                       ),
-                      ElevatedButton.icon(
-                        onPressed: _syncingNow
-                            ? null
-                            : () => _saveFirebaseSettings(enabled: true),
-                        icon: _syncingNow
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.cloud_upload_rounded, size: 16),
-                        label: const Text('Lưu & Chuyển DB', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF2563EB),
-                          foregroundColor: Colors.white,
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _syncingNow
+                              ? null
+                              : () => _saveFirebaseSettings(enabled: true, mode: 'sync'),
+                          icon: const Icon(Icons.sync_rounded, size: 15),
+                          label: const Text('Đồng bộ', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F766E),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _syncingNow
+                              ? null
+                              : () => _saveFirebaseSettings(enabled: true, mode: 'migrate'),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 15),
+                          label: const Text('Chuyển DB', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFFD97706),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                          ),
                         ),
                       ),
                     ],

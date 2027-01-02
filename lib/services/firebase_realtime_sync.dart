@@ -989,8 +989,19 @@ class FirebaseRealtimeSync {
       pushedNew = await pushNow(force: true, customSnapshot: stockOnlySnapshot);
 
       if (pushedNew) {
-        // Sync Admin's own local DB to the clean stock-only snapshot
+        // Sync Admin's own local DB to the migrated snapshot (notifications cleared, all data preserved)
         await DatabaseHelper.instance.mergeRemoteSnapshot(stockOnlySnapshot);
+        // Also carry over Admin's lightweight `.tsv.gz` Master Barcode catalog file if present
+        final gzBytes = await MasterCatalogService.instance.readCustomCatalogFileBytes();
+        if (gzBytes != null && gzBytes.isNotEmpty) {
+          final stats = await MasterCatalogService.instance.getCustomCatalogStats();
+          await pushCatalogFileToCloud(
+            gzBytes: gzBytes,
+            skuCount: stats.skuCount,
+            fileName: 'custom_master_catalog.tsv.gz',
+            updatedBy: switchedBy,
+          );
+        }
         // Layer 1: Publish to Global Cloud Config Registry (reaches ALL devices on ANY WiFi/4G in ~200ms!)
         final regOk = await publishToCloudConfigRegistry(newConfig, updatedBy: switchedBy);
         if (regOk) notifiedOld = true;
