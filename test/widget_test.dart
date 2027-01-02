@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pos_flutter/models/models.dart';
+import 'package:pos_flutter/services/app_update_service.dart';
 import 'package:pos_flutter/services/bulk_import_service.dart';
 import 'package:pos_flutter/services/firebase_config_parser.dart';
 import 'package:pos_flutter/services/invoice_qr_parser.dart';
@@ -392,5 +393,12 @@ Ngày lập: 15/12/2026 09:45
     expect(msg.isGroup, true);
     expect(msg.isUpdateRequest, true);
     expect(msg.isRead, false);
+  });
+
+  test('AppUpdateService.compareVersions detects newer semantic versions accurately', () {
+    expect(AppUpdateService.compareVersions('5.9.0', '5.8.0') > 0, true);
+    expect(AppUpdateService.compareVersions('v6.0.0', '5.9.0') > 0, true);
+    expect(AppUpdateService.compareVersions('5.9.0', '5.9.0'), 0);
+    expect(AppUpdateService.compareVersions('5.8.9', '5.9.0') < 0, true);
   });
 }

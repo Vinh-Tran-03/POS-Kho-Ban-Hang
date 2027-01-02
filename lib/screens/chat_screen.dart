@@ -46,13 +46,15 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
   final _dmScrollCtrl = ScrollController();
   bool _sendingDm = false;
 
+  bool _isLoading = false;
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
     _tabCtrl.addListener(_onTabChanged);
     widget.refreshListenable.addListener(_onRemoteRefresh);
-    _loadAll(markActiveRead: true);
+    _loadAll(markActiveRead: true, notifyParentBadge: true);
     FirebaseRealtimeSync.instance.pullIfRemoteChanged(force: true);
   }
 
@@ -70,74 +72,99 @@ class _ChatScreenState extends State<ChatScreen> with SingleTickerProviderStateM
 
   void _onRemoteRefresh() {
     if (mounted) {
-      _loadAll(markActiveRead: true);
+      _loadAll(markActiveRead: true, notifyParentBadge: false);
     }
   }
 
   void _onTabChanged() {
     if (!_tabCtrl.indexIsChanging) {
-      _loadAll(markActiveRead: true);
+      _loadAll(markActiveRead: true, notifyParentBadge: true);
     }
   }
 
-  Future<void> _loadAll({bool markActiveRead = false}) async {
-    final me = widget.currentUser.username;
+  Future<void> _loadAll({
+    bool markActiveRead = false,
+    bool notifyParentBadge = false,
+  }) async {
+    if (_isLoading) return;
+    _isLoading = true;
+    try {
+      final me = widget.currentUser.username;
 
-    if (markActiveRead && _tabCtrl.index == 0) {
-      await DatabaseHelper.instance.markChatRoomRead(ChatMessage.groupRoomId, me);
+      if (markActiveRead && _tabCtrl.index == 0) {
+        await DatabaseHelper.instance.markChatRoomRead(ChatMessage.groupRoomId, me);
+      }
+      if (markActiveRead && _tabCtrl.index == 1 && _activeDmPartner != null) {
+        final room = ChatMessage.dmRoomId(me, _activeDmPartner!.username);
+        await DatabaseHelper.instance.markChatRoomRead(room, me);
+      }
+
+      final groupMsgs = await DatabaseHelper.instance.getChatMessages(ChatMessage.groupRoomId);
+      final groupUnread = await DatabaseHelper.instance.getUnreadCountForRoom(ChatMessage.groupRoomId, me);
+
+      final allUsers = await DatabaseHelper.instance.getUsers();
+      final others = allUsers
+          .where((u) => u.username.toLowerCase() != me.toLowerCase())
+          .toList();
+
+      final lastMap = <String, ChatMessage?>{};
+      final unreadMap = <String, int>{};
+      int dmUnreadTotal = 0;
+
+      // Batch-fetch latest DM messages in 1 query instead of N+1 queries (smooth on Web WASM!)
+      final allDmMsgs = await DatabaseHelper.instance.getAllDmMessagesForUser(me);
+      final byRoom = <String, List<ChatMessage>>{};
+      for (final m in allDmMsgs) {
+        byRoom.putIfAbsent(m.roomId, () => []).add(m);
+      }
+      final seenMap = await DatabaseHelper.instance.getChatLastSeenMap(me);
+
+      for (final u in others) {
+        final room = ChatMessage.dmRoomId(me, u.username);
+        final list = byRoom[room] ?? const <ChatMessage>[];
+        final last = list.isNotEmpty ? list.last : null;
+        final seenId = seenMap[room] ?? 0;
+        final unread = list
+            .where((m) =>
+                m.id > seenId &&
+                m.senderUsername.toLowerCase() != me.toLowerCase())
+            .length;
+        lastMap[u.username] = last;
+        unreadMap[u.username] = unread;
+        dmUnreadTotal += unread;
+      }
+
+      // Sort DM list so people with most recent messages appear first
+      others.sort((a, b) {
+        final la = lastMap[a.username]?.createdAt ?? '';
+        final lb = lastMap[b.username]?.createdAt ?? '';
+        if (la != lb) return lb.compareTo(la);
+        return a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase());
+      });
+
+      List<ChatMessage> dmMsgs = [];
+      if (_activeDmPartner != null) {
+        final room = ChatMessage.dmRoomId(me, _activeDmPartner!.username);
+        dmMsgs = byRoom[room] ?? const <ChatMessage>[];
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _groupMessages = groupMsgs;
+        _groupUnread = groupUnread;
+        _otherUsers = others;
+        _dmLastMessage = lastMap;
+        _dmUnread = unreadMap;
+        _totalDmUnread = dmUnreadTotal;
+        _dmMessages = dmMsgs;
+      });
+      if (notifyParentBadge) {
+        widget.onMessagesChanged?.call();
+      }
+      _scrollToBottom(_tabCtrl.index == 0 ? _groupScrollCtrl : _dmScrollCtrl);
+    } finally {
+      _isLoading = false;
     }
-    if (markActiveRead && _tabCtrl.index == 1 && _activeDmPartner != null) {
-      final room = ChatMessage.dmRoomId(me, _activeDmPartner!.username);
-      await DatabaseHelper.instance.markChatRoomRead(room, me);
-    }
-
-    final groupMsgs = await DatabaseHelper.instance.getChatMessages(ChatMessage.groupRoomId);
-    final groupUnread = await DatabaseHelper.instance.getUnreadCountForRoom(ChatMessage.groupRoomId, me);
-
-    final allUsers = await DatabaseHelper.instance.getUsers();
-    final others = allUsers
-        .where((u) => u.username.toLowerCase() != me.toLowerCase())
-        .toList();
-
-    final lastMap = <String, ChatMessage?>{};
-    final unreadMap = <String, int>{};
-    int dmUnreadTotal = 0;
-
-    for (final u in others) {
-      final room = ChatMessage.dmRoomId(me, u.username);
-      final last = await DatabaseHelper.instance.getLatestMessageForRoom(room);
-      final unread = await DatabaseHelper.instance.getUnreadCountForRoom(room, me);
-      lastMap[u.username] = last;
-      unreadMap[u.username] = unread;
-      dmUnreadTotal += unread;
-    }
-
-    // Sort DM list so people with most recent messages appear first
-    others.sort((a, b) {
-      final la = lastMap[a.username]?.createdAt ?? '';
-      final lb = lastMap[b.username]?.createdAt ?? '';
-      if (la != lb) return lb.compareTo(la);
-      return a.fullName.toLowerCase().compareTo(b.fullName.toLowerCase());
-    });
-
-    List<ChatMessage> dmMsgs = [];
-    if (_activeDmPartner != null) {
-      final room = ChatMessage.dmRoomId(me, _activeDmPartner!.username);
-      dmMsgs = await DatabaseHelper.instance.getChatMessages(room);
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _groupMessages = groupMsgs;
-      _groupUnread = groupUnread;
-      _otherUsers = others;
-      _dmLastMessage = lastMap;
-      _dmUnread = unreadMap;
-      _totalDmUnread = dmUnreadTotal;
-      _dmMessages = dmMsgs;
-    });
-    widget.onMessagesChanged?.call();
-    _scrollToBottom(_tabCtrl.index == 0 ? _groupScrollCtrl : _dmScrollCtrl);
   }
 
   void _scrollToBottom(ScrollController ctrl) {

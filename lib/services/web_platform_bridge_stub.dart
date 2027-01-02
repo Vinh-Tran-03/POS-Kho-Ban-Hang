@@ -16,3 +16,7 @@ void webStorageSet(String key, String value) {}
 void webStorageRemove(String key) {}
 
 Future<String?> webScanImageBytes(Uint8List bytes, String mimeType) async => null;
+
+Future<bool> webForceUpdate() async => false;
+
+bool webOpenUrl(String url) => false;

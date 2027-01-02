@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../db/database_helper.dart';
 import '../models/models.dart';
+import '../services/app_update_service.dart';
 import '../services/bulk_import_service.dart';
 import '../services/firebase_config_parser.dart';
 import '../services/firebase_realtime_sync.dart';
@@ -1339,6 +1340,164 @@ class _AdminScreenState extends State<AdminScreen> {
             ),
           ),
         ],
+
+        const SizedBox(height: 10),
+        Card(
+          elevation: 0,
+          color: const Color(0xFFEFF6FF),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFF93C5FD)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const CircleAvatar(
+                      radius: 18,
+                      backgroundColor: Color(0xFF1D4ED8),
+                      child: Icon(Icons.system_update_rounded, color: Colors.white, size: 19),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Cập nhật phần mềm trong ứng dụng',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: Color(0xFF1E3A8A)),
+                          ),
+                          Text(
+                            'Phiên bản hiện tại: v${AppUpdateService.currentVersion} • Tự động báo & cài đặt trực tiếp',
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF1D4ED8)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1D4ED8),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
+                        onPressed: () async {
+                          final info = await AppUpdateService.instance.checkForUpdate();
+                          if (!mounted) return;
+                          if (info != null) {
+                            await AppUpdateService.showUpdateDialog(context, info);
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFF0F766E),
+                                content: Text('Bạn đang dùng phiên bản mới nhất (v${AppUpdateService.currentVersion})!'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Kiểm tra & Cài bản mới', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                      ),
+                    ),
+                    if (widget.currentUser.isAdmin) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF1D4ED8),
+                          side: const BorderSide(color: Color(0xFF2563EB)),
+                          backgroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        ),
+                        onPressed: () async {
+                          final verCtrl = TextEditingController(text: AppUpdateService.currentVersion);
+                          final urlCtrl = TextEditingController();
+                          final noteCtrl = TextEditingController(text: 'Cập nhật tính năng mới & sửa lỗi ổn định hơn.');
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (dCtx) => AlertDialog(
+                              title: const Text('Phát thông báo bản cập nhật mới'),
+                              content: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextField(
+                                      controller: verCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Số phiên bản mới (vd: 6.0.0) *',
+                                        isDense: true,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: urlCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Link tải file .APK trực tiếp (Google Drive / GitHub)',
+                                        isDense: true,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: noteCtrl,
+                                      maxLines: 3,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Nội dung thay đổi (Changelog)',
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Hủy'),
+                                ),
+                                ElevatedButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Phát thông báo tới mọi máy'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok == true && verCtrl.text.trim().isNotEmpty) {
+                            final sent = await AppUpdateService.instance.publishUpdateAnnouncement(
+                              version: verCtrl.text.trim(),
+                              notes: noteCtrl.text.trim(),
+                              androidApkUrl: urlCtrl.text.trim(),
+                              publishedBy: widget.currentUser.fullName,
+                            );
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  backgroundColor: sent ? const Color(0xFF0F766E) : Colors.orange.shade800,
+                                  content: Text(
+                                    sent
+                                        ? 'Đã phát thông báo cập nhật v${verCtrl.text.trim()} tới TOÀN BỘ thiết bị!'
+                                        : 'Không phát được thông báo (kiểm tra mạng/Firebase).',
+                                  ),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        icon: const Icon(Icons.campaign_rounded, size: 16),
+                        label: const Text('Phát bản mới', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
 
         const SizedBox(height: 12),
 

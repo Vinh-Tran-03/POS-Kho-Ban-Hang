@@ -2576,18 +2576,52 @@ class DatabaseHelper {
     return (res.first['cnt'] as num?)?.toInt() ?? 0;
   }
 
+  Future<List<ChatMessage>> getAllDmMessagesForUser(String currentUsername) async {
+    final db = await database;
+    final rows = await db.query(
+      'chat_messages',
+      where: "room_id LIKE 'dm:%' AND (LOWER(sender_username) = LOWER(?) OR LOWER(recipient_username) = LOWER(?))",
+      whereArgs: [currentUsername, currentUsername],
+      orderBy: 'id ASC',
+      limit: 500,
+    );
+    return rows.map(ChatMessage.fromMap).toList();
+  }
+
+  Future<Map<String, int>> getChatLastSeenMap(String currentUsername) async {
+    final db = await database;
+    final suffix = '_${currentUsername.toLowerCase()}';
+    final rows = await db.query(
+      'app_settings',
+      where: 'key LIKE ?',
+      whereArgs: ['chat_seen_%$suffix'],
+    );
+    final out = <String, int>{};
+    for (final r in rows) {
+      final k = (r['key'] ?? '').toString();
+      if (k.startsWith('chat_seen_') && k.endsWith(suffix)) {
+        final roomId = k.substring('chat_seen_'.length, k.length - suffix.length);
+        out[roomId] = int.tryParse((r['value'] ?? '0').toString()) ?? 0;
+      }
+    }
+    return out;
+  }
+
   Future<int> getUnreadChatCount(String currentUsername) async {
     final db = await database;
-    int total = await getUnreadCountForRoom(ChatMessage.groupRoomId, currentUsername);
-    final dmRooms = await db.rawQuery(
-      "SELECT DISTINCT room_id FROM chat_messages WHERE room_id LIKE 'dm:%' AND (LOWER(recipient_username) = LOWER(?) OR LOWER(sender_username) = LOWER(?))",
-      [currentUsername, currentUsername],
+    final seenMap = await getChatLastSeenMap(currentUsername);
+    final groupSeen = seenMap[ChatMessage.groupRoomId] ?? 0;
+    final gRes = await db.rawQuery(
+      "SELECT COUNT(*) AS cnt FROM chat_messages WHERE room_id = ? AND id > ? AND LOWER(sender_username) != LOWER(?)",
+      [ChatMessage.groupRoomId, groupSeen, currentUsername],
     );
-    for (final r in dmRooms) {
-      final rid = (r['room_id'] ?? '').toString();
-      if (rid.isNotEmpty) {
-        total += await getUnreadCountForRoom(rid, currentUsername);
-      }
+    int total = (gRes.first['cnt'] as num?)?.toInt() ?? 0;
+
+    final dmMsgs = await getAllDmMessagesForUser(currentUsername);
+    for (final m in dmMsgs) {
+      if (m.senderUsername.toLowerCase() == currentUsername.toLowerCase()) continue;
+      final seenId = seenMap[m.roomId] ?? 0;
+      if (m.id > seenId) total++;
     }
     return total;
   }

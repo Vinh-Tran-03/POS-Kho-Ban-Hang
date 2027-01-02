@@ -18,6 +18,7 @@ import 'screens/login_screen.dart';
 import 'screens/lookup_screen.dart';
 import 'screens/operations_screen.dart';
 import 'screens/reports_screen.dart';
+import 'services/app_update_service.dart';
 import 'services/firebase_realtime_sync.dart';
 import 'services/notification_service.dart';
 import 'widgets/dynamic_island.dart';
@@ -95,6 +96,7 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
   int _refreshTrigger = 0;
   int _unreadCount = 0;
   int _unreadChatCount = 0;
+  AppUpdateInfo? _availableUpdate;
   final ValueNotifier<int> _refreshNotifier = ValueNotifier<int>(0);
 
   @override
@@ -113,12 +115,33 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
         ),
       );
     });
+    unawaited(_checkAppUpdate());
+  }
+
+  Future<void> _checkAppUpdate() async {
+    try {
+      final info = await AppUpdateService.instance.checkForUpdate();
+      if (!mounted || info == null) return;
+      setState(() => _availableUpdate = info);
+      NotificationService.instance.pushToIsland(
+        IslandEvent(
+          id: DateTime.now().millisecondsSinceEpoch,
+          title: 'Có bản cập nhật mới v${info.version}!',
+          body: info.notes.isNotEmpty ? info.notes : 'Chạm để cài đặt bản mới trực tiếp trong ứng dụng.',
+          type: 'info',
+          actionLabel: 'Cập nhật ngay',
+          targetTab: 'update',
+          isExternal: true,
+        ),
+      );
+    } catch (_) {}
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       FirebaseRealtimeSync.instance.ensureConnectedAndSync(forcePull: true);
+      unawaited(_checkAppUpdate());
     }
   }
 
@@ -128,6 +151,17 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
     FirebaseRealtimeSync.instance.stop();
     _refreshNotifier.dispose();
     super.dispose();
+  }
+
+  /// Lightweight unread badge refresh for ChatScreen (NEVER increments _refreshNotifier -> zero loop!)
+  Future<void> _refreshChatUnreadOnly() async {
+    final active = _currentUser;
+    if (active == null) return;
+    final chatUnread = await DatabaseHelper.instance.getUnreadChatCount(active.username);
+    if (!mounted) return;
+    if (chatUnread != _unreadChatCount) {
+      setState(() => _unreadChatCount = chatUnread);
+    }
   }
 
   Future<void> _refreshAll() async {
@@ -171,7 +205,7 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
         builder: (_) => ChatScreen(
           currentUser: user,
           refreshListenable: _refreshNotifier,
-          onMessagesChanged: _refreshAll,
+          onMessagesChanged: _refreshChatUnreadOnly,
         ),
       ),
     );
@@ -184,6 +218,7 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
     });
     await _refreshAll();
     FirebaseRealtimeSync.instance.pullIfRemoteChanged();
+    unawaited(_checkAppUpdate());
 
     if (user.isAdmin && _unreadCount > 0) {
       NotificationService.instance.pushToIsland(
@@ -212,6 +247,10 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
   void _navigateByKey(String key) {
     if (key == 'chat') {
       _openChatScreen();
+      return;
+    }
+    if (key == 'update' && _availableUpdate != null) {
+      AppUpdateService.showUpdateDialog(context, _availableUpdate!);
       return;
     }
     setState(() {
@@ -335,6 +374,47 @@ class _PosRootShellState extends State<PosRootShell> with WidgetsBindingObserver
                 ],
               ),
             ),
+            if (_availableUpdate != null)
+              Material(
+                color: const Color(0xFF0F766E),
+                child: InkWell(
+                  onTap: () => AppUpdateService.showUpdateDialog(context, _availableUpdate!),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.system_update_rounded, color: Colors.white, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Có phiên bản mới v${_availableUpdate!.version} — Bấm để cài đặt trực tiếp trong app!',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Text(
+                            'Cài ngay',
+                            style: TextStyle(
+                              color: Color(0xFF0F766E),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             Expanded(child: screens[_tabIndex]),
           ],
         ),

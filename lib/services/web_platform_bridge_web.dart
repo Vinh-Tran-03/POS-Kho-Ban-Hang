@@ -24,6 +24,12 @@ external JSPromise<JSString> _posWebScanImageBytes(
   JSString mimeType,
 );
 
+@JS('posWebForceUpdate')
+external JSPromise<JSBoolean> _posWebForceUpdate();
+
+@JS('posWebOpenUrl')
+external JSBoolean _posWebOpenUrl(JSString url);
+
 Future<bool> webAuthnIsAvailable() async {
   try {
     final res = await _posWebAuthnIsAvailable().toDart;
@@ -67,6 +73,23 @@ Future<String?> webScanImageBytes(Uint8List bytes, String mimeType) async {
     return str.isEmpty ? null : str;
   } catch (_) {
     return null;
+  }
+}
+
+Future<bool> webForceUpdate() async {
+  try {
+    final res = await _posWebForceUpdate().toDart;
+    return res.toDart;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool webOpenUrl(String url) {
+  try {
+    return _posWebOpenUrl(url.toJS).toDart;
+  } catch (_) {
+    return false;
   }
 }
 
